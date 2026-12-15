@@ -2,10 +2,14 @@
 import argparse
 import json
 import math
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 
 
 def finite_number(value):
+    if isinstance(value, Decimal):
+        return value.is_finite()
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     try:
@@ -22,6 +26,9 @@ def validate_session(scenario, session):
     for key in ('session_id', 'learner_id', 'scenario_id'):
         if not isinstance(session.get(key), str):
             raise ValueError(f'Journal {key} must be a string')
+
+    if not session['learner_id'].strip():
+        raise ValueError('Journal learner_id must not be blank')
 
     steps = scenario.get('steps')
     if not isinstance(steps, list) or not steps:
@@ -70,7 +77,7 @@ def evaluate_session(scenario, session):
     validate_session(scenario, session)
     steps = scenario['steps']
     positions = {step['action']: i for i, step in enumerate(steps)}
-    rows, seen, next_step, earned = [], set(), 0, 0
+    rows, seen, next_step, earned = [], set(), 0, Fraction(0)
     for event in session['events']:
         action = event['action']
         index = positions.get(action)
@@ -85,18 +92,20 @@ def evaluate_session(scenario, session):
             next_step += 1
             status = 'ok' if event['t_s'] <= steps[index]['deadline_s'] else 'late'
             if status == 'ok':
-                earned += steps[index]['weight']
-        rows.append(dict(event_id=event['event_id'], action=action, t_s=event['t_s'], status=status))
+                earned += Fraction(Decimal(str(steps[index]['weight'])))
+        rows.append(dict(event_id=event['event_id'], action=action, t_s=float(event['t_s']), status=status))
     missing = [s['action'] for s in steps if s['action'] not in seen]
     critical_actions = {s['action'] for s in steps if s['critical']}
     failed_set = critical_actions.intersection(missing) | {
         r['action'] for r in rows if r['action'] in critical_actions and r['status'] in ('late', 'out_of_order')
     }
     critical_failed = [s['action'] for s in steps if s['action'] in failed_set]
-    raw_score = 100 * earned / sum(s['weight'] for s in steps)
-    passed = raw_score >= scenario['pass_score'] and not critical_failed
+    total = sum(Fraction(Decimal(str(step['weight']))) for step in steps)
+    threshold = Fraction(Decimal(str(scenario['pass_score'])))
+    passed = 100 * earned >= threshold * total and not critical_failed
+    score = float(round(100 * earned / total, 2))
     return dict(session_id=session['session_id'], learner_id=session['learner_id'],
-                scenario_id=session['scenario_id'], score=round(raw_score, 2),
+                scenario_id=session['scenario_id'], score=score,
                 passed=passed, recommendation='review_for_completion' if passed else 'repeat_training',
                 missing=missing, critical_failed=critical_failed, events=rows)
 
@@ -116,7 +125,7 @@ def main():
     parser.add_argument('--session', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
-    scenario = json.loads(args.scenario.read_text(encoding='utf-8'))
+    scenario = json.loads(args.scenario.read_text(encoding='utf-8'), parse_float=Decimal)
     session = json.loads(args.session.read_text(encoding='utf-8'))
     report = evaluate_session(scenario, session)
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Учебный тренажер</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf1f4;color:#182738;font:16px system-ui}header{background:#172a3a;color:white;padding:22px max(24px,calc((100% - 1080px)/2))}h1{margin:0;font-size:29px}main{max-width:1080px;margin:auto;padding:18px;display:grid;gap:15px}section{background:white;border:1px solid #d3dee5;border-radius:12px;padding:18px}h2{font-size:20px;margin:0 0 12px}.row,form{display:flex;gap:10px;align-items:end;flex-wrap:wrap}label{display:grid;gap:4px;font-size:14px}input,select,button{font:inherit;padding:8px;border-radius:6px;border:1px solid #aebcc7}button{background:#086765;color:white;cursor:pointer}button:disabled{opacity:.48;cursor:default}button.option{background:#203d52;border-color:#b0c7d6}output{display:block;min-height:20px;margin:6px 0}output.error{color:#9b2525}p{margin:8px 0}.scene{min-height:174px;background:linear-gradient(155deg,#284962,#162939 63%,#244658 64%);border-radius:8px;color:white;padding:18px;margin:10px 0;display:grid;gap:12px}.scene .row{align-self:end}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:760px){.grid{grid-template-columns:1fr}}.card{border-left:4px solid #08736e;padding:8px 12px;background:#f0f6f6;margin:5px 0;overflow-wrap:anywhere}small{color:#466072}.scene small{color:#dce8ef}
+</style>
+<header><h1>Учебный тренажер</h1><p>Назначение, выполнение и разбор попытки</p></header>
+<main>
+<output id="notice" role="status" aria-live="polite"></output>
+<section><h2>1. Назначение подготовки</h2>
+<form id="assignForm">
+<label>Идентификатор<input name="learner_id" value="synthetic-001" required></label>
+<label>Обучающийся<input name="display_name" placeholder="Имя" required></label>
+<label>Инструктор<select name="instructor_id" id="assignInstructor" required></select></label>
+<label>Сценарий<select name="scenario_id" id="scenario" required></select></label>
+<button>Назначить</button>
+</form></section>
+<section><h2>2. Учебная попытка</h2>
+<div class="row"><label>Назначение<select id="assignment" aria-label="Назначение"></select></label><button id="start">Начать</button></div>
+<div class="scene">
+<strong>Виртуальная учебная зона</strong><small>Учебный сценарий демонстрирует регистрацию действий. Время отсчитывается с нажатия «Начать».</small>
+<div class="row">
+<button class="option" data-action="recognize_alarm" disabled>Панель сигнала</button>
+<button class="option" data-action="notify_instructor" disabled>Пост связи</button>
+<button class="option" data-action="leave_zone" disabled>Выход из зоны</button>
+<button id="finish" disabled>Завершить и оценить</button></div>
+<div id="events">Попытка не начата</div>
+</div>
+<div class="row"><label>Журнал Unity или контрольный JSON<input id="file" type="file" accept=".json"></label><button id="import">Импортировать и оценить</button></div>
+</section>
+<div class="grid">
+<section><h2>3. Журнал и оценка</h2><p id="summary"></p>
+<label>Попытка<select id="attempt"></select></label><div id="details"></div></section>
+<section><h2>4. Разбор инструктором</h2>
+<form id="reviewForm">
+<label>Инструктор<select name="instructor_id" id="reviewInstructor" required></select></label>
+<label>Обратная связь<input name="feedback" required></label>
+<label>Решение<select name="outcome"><option value="complete">Завершить подготовку</option><option value="repeat">Повторить сценарий</option><option value="additional">Дополнительная подготовка</option></select></label>
+<label>Обоснование<input name="rationale" required></label>
+<button>Сохранить разбор</button>
+</form><div id="reviews"></div></section>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const controls = [...document.querySelectorAll("[data-action]")];
+const captions = new Map(controls.map(b => [b.dataset.action, b.textContent]));
+const decisions = {complete:"Подготовка завершена",repeat:"Повторить сценарий",additional:"Дополнительная подготовка"};
+let data = {}, active = null, started = 0, busy = false;
+function note(text, error=false) {
+    $("notice").className = error ? "error" : "";
+    $("notice").textContent = text;
+}
+async function fetchJson(url, payload) {
+    const response = await fetch(url, payload ? {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
+    } : {});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error);
+    return result;
+}
+function options(element, items, key, label, selected=element.value) {
+    element.replaceChildren(...items.map(x => new Option(label(x), x[key])));
+    if (items.some(x => String(x[key]) === String(selected))) element.value = selected;
+}
+function card(text) {
+    const el = document.createElement("p");
+    el.className = "card";
+    el.textContent = text;
+    return el;
+}
+function showAttempt() {
+    const item = data.attempts.find(x => x.session_id === $("attempt").value);
+    const reviews = item ? data.reviews.filter(x => x.session_id === item.session_id) : [];
+    $("details").replaceChildren();
+    $("reviews").replaceChildren();
+    $("reviewForm").querySelector("button").disabled = !item || busy;
+    if (!item) return;
+    $("details").append(card(item.score + " баллов · " + (item.passed ? "зачет" : "незачет")));
+    const missing = JSON.parse(item.missing_json);
+    const critical = JSON.parse(item.critical_json);
+    if (missing.length) $("details").append(card("Пропуски: " + missing.join(", ")));
+    if (critical.length) $("details").append(card("Критические нарушения: " + critical.join(", ")));
+    for (const event of data.events.filter(x => x.session_id === item.session_id)) {
+        $("details").append(card((captions.get(event.action) || event.action) + " · " + event.t_s.toFixed(2) + " с · " + event.status));
+    }
+    for (const r of reviews) {
+        const next = r.next_assignment ? " · новое назначение №" + r.next_assignment : "";
+        const instructor = data.instructors.find(x => x.instructor_id === r.instructor_id);
+        $("reviews").append(card(decisions[r.outcome] + next + " · " + (instructor?.display_name || r.instructor_id) +
+            " · " + r.feedback + " · " + r.rationale));
+    }
+}
+function toggle() {
+    for (const b of controls) b.disabled = busy || !active;
+    $("finish").disabled = busy || !active;
+    $("start").disabled = busy || !!active || !$("assignment").value;
+    $("assignment").disabled = busy || !!active;
+    $("import").disabled = busy || !!active || !$("assignment").value;
+    $("assignForm").querySelector("button").disabled = busy;
+    $("reviewForm").querySelector("button").disabled = busy || !$("attempt").value;
+}
+async function refresh(assignmentId, sessionId) {
+    data = await fetchJson("/api/state");
+    options($("assignment"),data.assignments,"assignment_id",a =>
+        "№"+a.assignment_id+" · "+a.display_name+" · "+a.scenario_id,assignmentId);
+    options($("attempt"),data.attempts,"session_id",s =>
+        s.learner_id+" · назначение №"+s.assignment_id+" · "+s.score+" баллов",sessionId);
+    options($("scenario"),data.scenarios,"scenario_id",s=>s.title);
+    for (const id of ["assignInstructor","reviewInstructor"]) options($(id),data.instructors,"instructor_id",i=>i.display_name);
+    $("summary").textContent = "Попыток: "+data.summary.sessions+" · зачетов: "+data.summary.passed+
+        " · средний балл: "+(data.summary.mean_score ?? "нет данных");
+    showAttempt();
+    toggle();
+}
+async function perform(work) {
+    if (busy) return;
+    busy = true;
+    toggle();
+    try { await work(); } catch (e) { note(e.message,true); }
+    finally { busy = false; toggle(); }
+}
+$("assignForm").onsubmit = e => {
+    e.preventDefault();
+    perform(async () => {
+        const result = await fetchJson("/api/assign",Object.fromEntries(new FormData(e.target)));
+        await refresh(result.assignment_id);
+        note("Создано назначение №"+result.assignment_id);
+    });
+};
+$("start").onclick = () => {
+    const a=data.assignments.find(x=>String(x.assignment_id)===$("assignment").value);
+    if (!a) return;
+    active = {session_id:crypto.randomUUID(),learner_id:a.learner_id,scenario_id:a.scenario_id,events:[]};
+    started=performance.now();
+    $("events").textContent="Попытка начата";
+    toggle();
+};
+for (const control of controls) control.onclick = () => {
+    active.events.push({event_id:crypto.randomUUID(),action:control.dataset.action,t_s:(performance.now()-started)/1000});
+    $("events").textContent = active.events.map(e=>captions.get(e.action)+" "+e.t_s.toFixed(2)+" с").join(" → ");
+};
+async function save(journal) {
+    const assignment_id=Number($("assignment").value);
+    const result=await fetchJson("/api/submit",{assignment_id,journal});
+    active=null;
+    $("events").textContent="Журнал сохранен";
+    await refresh(assignment_id,result.session_id);
+    note("Оценка сохранена · "+result.score+" баллов");
+}
+$("finish").onclick=()=>perform(()=>save(active));
+$("import").onclick=()=>perform(async()=>{
+    const file=$("file").files[0];
+    if(!file) throw Error("Выберите файл журнала");
+    await save(JSON.parse(await file.text()));
+});
+$("attempt").onchange=showAttempt;
+$("assignment").onchange=toggle;
+$("reviewForm").onsubmit=e=>{
+    e.preventDefault();
+    perform(async()=>{
+        const values=Object.fromEntries(new FormData(e.target));
+        const sessionId=$("attempt").value;
+        const result=await fetchJson("/api/review",{...values,session_id:sessionId});
+        e.target.reset();
+        await refresh(result.next_assignment ?? $("assignment").value,sessionId);
+        note("Разбор сохранен"+(result.next_assignment?" · назначено повторение №"+result.next_assignment:""));
+    });
+};
+refresh().catch(e=>note(e.message,true));
+</script>
+</html>

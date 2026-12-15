@@ -1,17 +1,18 @@
 package training;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 final class Scenario {
     final String id;
-    final double passScore;
+    final BigDecimal passScore;
     final List<Step> steps;
     private final Map<String, Integer> positions = new HashMap<>();
 
-    Scenario(String id, double passScore, List<Step> steps) {
-        if (passScore < 0 || passScore > 100 || steps.isEmpty()) {
+    Scenario(String id, BigDecimal passScore, List<Step> steps) {
+        if (passScore.signum() < 0 || passScore.compareTo(BigDecimal.valueOf(100)) > 0 || steps.isEmpty()) {
             throw new IllegalArgumentException("Invalid threshold or empty scenario");
         }
         this.id = id;
@@ -31,12 +32,12 @@ final class Scenario {
 
 final class Step {
     final String action;
-    final double weight;
+    final BigDecimal weight;
     final double deadline;
     final boolean critical;
 
-    Step(String action, double weight, double deadline, boolean critical) {
-        if (weight <= 0 || deadline <= 0) {
+    Step(String action, BigDecimal weight, double deadline, boolean critical) {
+        if (weight.signum() <= 0 || deadline <= 0) {
             throw new IllegalArgumentException("Weights and deadlines must be positive");
         }
         this.action = action;

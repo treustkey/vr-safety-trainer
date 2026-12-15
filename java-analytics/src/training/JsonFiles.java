@@ -5,10 +5,10 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.Strictness;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -27,10 +27,10 @@ final class JsonFiles {
             if (!critical.isBoolean()) {
                 throw new IllegalArgumentException("critical must be boolean");
             }
-            steps.add(new Step(string(row, "action"), number(row, "weight"),
+            steps.add(new Step(string(row, "action"), decimal(row, "weight"),
                 number(row, "deadline_s"), critical.getAsBoolean()));
         }
-        return new Scenario(string(json, "scenario_id"), number(json, "pass_score"), steps);
+        return new Scenario(string(json, "scenario_id"), decimal(json, "pass_score"), steps);
     }
 
     Session readSession(Path path) throws IOException {
@@ -75,6 +75,14 @@ final class JsonFiles {
             throw new IllegalArgumentException(key + " must be a string");
         }
         return value.getAsString();
+    }
+
+    private static BigDecimal decimal(JsonObject row, String key) {
+        JsonPrimitive value = primitive(row, key);
+        if (!value.isNumber() || !Double.isFinite(value.getAsDouble())) {
+            throw new IllegalArgumentException(key + " must be a finite number");
+        }
+        return value.getAsBigDecimal();
     }
 
     private static double number(JsonObject row, String key) {

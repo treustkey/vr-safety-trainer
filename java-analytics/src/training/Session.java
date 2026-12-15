@@ -11,6 +11,10 @@ final class Session {
     final List<Event> events;
 
     Session(String id, String learnerId, String scenarioId, List<Event> events) {
+        if (learnerId.codePoints().allMatch(c -> Character.isWhitespace(c)
+                || Character.isSpaceChar(c) || c == 0x85)) {
+            throw new IllegalArgumentException("learner_id must not be blank");
+        }
         this.id = id;
         this.learnerId = learnerId;
         this.scenarioId = scenarioId;

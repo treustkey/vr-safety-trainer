@@ -16,7 +16,7 @@ final class AssessmentService {
         List<EvaluatedEvent> events = new ArrayList<>();
         Set<String> failed = new HashSet<>();
         int next = 0;
-        double earned = 0;
+        BigDecimal earned = BigDecimal.ZERO;
         for (Event event : session.events) {
             Integer position = scenario.positionOf(event.action);
             Status status;
@@ -33,7 +33,7 @@ final class AssessmentService {
                     status = event.t_s <= step.deadline ? Status.ok : Status.late;
                 }
                 if (status == Status.ok) {
-                    earned += step.weight;
+                    earned = earned.add(step.weight);
                 }
                 if (step.critical && (status == Status.late || status == Status.out_of_order)) {
                     failed.add(step.action);
@@ -44,10 +44,10 @@ final class AssessmentService {
 
         List<String> missing = new ArrayList<>();
         List<String> criticalFailed = new ArrayList<>();
-        double total = 0;
+        BigDecimal total = BigDecimal.ZERO;
         for (int i = 0; i < scenario.steps.size(); i++) {
             Step step = scenario.steps.get(i);
-            total += step.weight;
+            total = total.add(step.weight);
             if (i >= next) {
                 missing.add(step.action);
             }
@@ -55,15 +55,10 @@ final class AssessmentService {
                 criticalFailed.add(step.action);
             }
         }
-        if (!Double.isFinite(total)) {
-            throw new IllegalArgumentException("Total weight is out of range");
-        }
-        double rawScore = 100 * earned / total;
-        if (!Double.isFinite(rawScore)) {
-            rawScore = 100 * (earned / total);
-        }
-        double rounded = new BigDecimal(rawScore).setScale(2, RoundingMode.HALF_EVEN).doubleValue();
-        boolean passed = rawScore >= scenario.passScore && criticalFailed.isEmpty();
+        BigDecimal scaled = earned.multiply(BigDecimal.valueOf(100));
+        boolean passed = scaled.compareTo(scenario.passScore.multiply(total)) >= 0
+            && criticalFailed.isEmpty();
+        double rounded = scaled.divide(total, 2, RoundingMode.HALF_EVEN).doubleValue();
         return new Assessment(session, rounded, passed, missing, criticalFailed, events);
     }
 }
