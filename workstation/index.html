@@ -47,7 +47,7 @@ const $ = id => document.getElementById(id);
 const controls = [...document.querySelectorAll("[data-action]")];
 const captions = new Map(controls.map(b => [b.dataset.action, b.textContent]));
 const decisions = {complete:"Подготовка завершена",repeat:"Повторить сценарий",additional:"Дополнительная подготовка"};
-let data = {}, active = null, started = 0, busy = false;
+let data = {}, active = null, busy = false;
 function note(text, error=false) {
     $("notice").className = error ? "error" : "";
     $("notice").textContent = text;
@@ -104,7 +104,7 @@ function toggle() {
 async function refresh(assignmentId, sessionId) {
     data = await fetchJson("/api/state");
     options($("assignment"),data.assignments,"assignment_id",a =>
-        "№"+a.assignment_id+" · "+a.display_name+" · "+a.scenario_id,assignmentId);
+        "№"+a.assignment_id+" · "+a.display_name+" · "+a.scenario_id,active?.assignmentId ?? assignmentId);
     options($("attempt"),data.attempts,"session_id",s =>
         s.learner_id+" · назначение №"+s.assignment_id+" · "+s.score+" баллов",sessionId);
     options($("scenario"),data.scenarios,"scenario_id",s=>s.title);
@@ -132,28 +132,32 @@ $("assignForm").onsubmit = e => {
 $("start").onclick = () => {
     const a=data.assignments.find(x=>String(x.assignment_id)===$("assignment").value);
     if (!a) return;
-    active = {session_id:crypto.randomUUID(),learner_id:a.learner_id,scenario_id:a.scenario_id,events:[]};
-    started=performance.now();
-    $("events").textContent="Попытка начата";
+    active = {
+        assignmentId: a.assignment_id,
+        started: performance.now(),
+        journal: {session_id:crypto.randomUUID(),learner_id:a.learner_id,scenario_id:a.scenario_id,events:[]}
+    };
+    $("events").textContent="Попытка начата · назначение №"+active.assignmentId;
     toggle();
 };
 for (const control of controls) control.onclick = () => {
-    active.events.push({event_id:crypto.randomUUID(),action:control.dataset.action,t_s:(performance.now()-started)/1000});
-    $("events").textContent = active.events.map(e=>captions.get(e.action)+" "+e.t_s.toFixed(2)+" с").join(" → ");
+    const events = active.journal.events;
+    events.push({event_id:crypto.randomUUID(),action:control.dataset.action,t_s:(performance.now()-active.started)/1000});
+    $("events").textContent = events.map(e=>captions.get(e.action)+" "+e.t_s.toFixed(2)+" с").join(" → ");
 };
-async function save(journal) {
-    const assignment_id=Number($("assignment").value);
+async function save(assignment_id, journal) {
     const result=await fetchJson("/api/submit",{assignment_id,journal});
     active=null;
     $("events").textContent="Журнал сохранен";
     await refresh(assignment_id,result.session_id);
     note("Оценка сохранена · "+result.score+" баллов");
 }
-$("finish").onclick=()=>perform(()=>save(active));
+$("finish").onclick=()=>perform(()=>save(active.assignmentId, active.journal));
 $("import").onclick=()=>perform(async()=>{
     const file=$("file").files[0];
     if(!file) throw Error("Выберите файл журнала");
-    await save(JSON.parse(await file.text()));
+    const assignmentId = Number($("assignment").value);
+    await save(assignmentId, JSON.parse(await file.text()));
 });
 $("attempt").onchange=showAttempt;
 $("assignment").onchange=toggle;

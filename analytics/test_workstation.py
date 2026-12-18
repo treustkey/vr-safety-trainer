@@ -90,3 +90,37 @@ class WorkstationTests(unittest.TestCase):
         current = self.call("/api/state")
         self.assertEqual(len(current["events"]),3)
         self.assertEqual([x["session_id"] for x in current["attempts"]],[GOOD["session_id"]])
+
+    def test_import_normalizes_session_id_and_saves_review_to_selected_attempt(self):
+        aid = self.call("/api/assign", self.base)["assignment_id"]
+        self.call("/api/submit", dict(assignment_id=aid, journal=UNITY))
+        with self.assertRaises(HTTPError) as failure:
+            self.call("/api/submit", dict(assignment_id=aid, journal=dict(GOOD, session_id=" \t ")))
+        self.assertEqual(failure.exception.code, 400)
+        sid = GOOD["session_id"]
+        padded = f"  {sid}\t "
+        report = self.call("/api/submit", dict(assignment_id=aid, journal=dict(GOOD, session_id=padded)))
+        self.assertEqual(report["session_id"], sid)
+        with self.assertRaises(HTTPError) as duplicate:
+            self.call("/api/submit", dict(assignment_id=aid, journal=GOOD))
+        self.assertEqual(duplicate.exception.code, 409)
+        selected = self.call("/api/state")["attempts"][0]
+        self.assertEqual(selected["session_id"], sid)
+        self.call("/api/review", dict(session_id=selected["session_id"],
+            instructor_id="instructor-01", feedback="Selected attempt only", rationale="Verified",
+            outcome="complete"))
+        with database(self.path) as db:
+            saved = db.execute("SELECT session_id, feedback FROM attempt_review").fetchall()
+            self.assertEqual([tuple(row) for row in saved], [(sid, "Selected attempt only")])
+
+            # Preserve the selected historical key when both forms already exist.
+            db.execute("INSERT INTO session(session_id,assignment_id,status) VALUES (?,?,'completed')",
+                       (padded, aid))
+            db.execute("""INSERT INTO result(session_id,score,passed,recommendation,missing_json,critical_json)
+                VALUES (?,100,1,'review_for_completion','[]','[]')""", (padded,))
+        self.call("/api/review", dict(session_id=padded, instructor_id="instructor-01",
+            feedback="Historical attempt only", rationale="Verified", outcome="complete"))
+        self.assertEqual(
+            [(r["session_id"], r["feedback"]) for r in self.call("/api/state")["reviews"]],
+            [(sid, "Selected attempt only"), (padded, "Historical attempt only")],
+        )

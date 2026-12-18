@@ -95,6 +95,8 @@ def submit(db, data):
     journal = data.get("journal")
     if not isinstance(journal, dict):
         raise ValueError("Журнал должен быть объектом JSON")
+    sid = required(journal.get("session_id"), "session_id")
+    journal = dict(journal, session_id=sid)
     if journal.get("learner_id") != current["learner_id"]:
         raise ValueError("learner_id в журнале не совпадает с назначением")
     scenario_id = current["scenario_id"]
@@ -105,7 +107,6 @@ def submit(db, data):
         step["critical"] = bool(step["critical"])
         step["weight"] = Decimal(step["weight"])
     report = evaluate_session(scenario, journal)
-    sid = report["session_id"]
     db.execute("INSERT INTO session(session_id,assignment_id,status) VALUES (?,?,'completed')",
                (sid, current["assignment_id"]))
     db.execute("""INSERT INTO result(session_id,score,passed,recommendation,missing_json,critical_json)
@@ -118,19 +119,24 @@ def submit(db, data):
 
 
 def review(db, data):
-    sid = required(data.get("session_id"), "ID попытки")
+    selected_id = data.get("session_id")
+    normalized_id = required(selected_id, "session_id")
     instructor = required(data.get("instructor_id"), "Инструктор")
     feedback = required(data.get("feedback"), "Обратная связь")
     rationale = required(data.get("rationale"), "Обоснование решения")
     outcome = data.get("outcome")
     if outcome not in ("complete", "repeat", "additional"):
         raise ValueError("Выберите решение")
-    original = db.execute("""SELECT a.* FROM assignment a JOIN session s USING(assignment_id)
-        JOIN result r USING(session_id) WHERE s.session_id=?""", (sid,)).fetchone()
+    # Prefer the exact key sent by the interface for journals imported by older versions.
+    original = db.execute("""SELECT a.*, s.session_id
+        FROM assignment a JOIN session s USING(assignment_id)
+        JOIN result r USING(session_id)
+        WHERE s.session_id IN (?,?)
+        ORDER BY s.session_id <> ? LIMIT 1""", (selected_id, normalized_id, selected_id)).fetchone()
     if original is None:
         raise ValueError("Оцененная попытка не найдена")
     review_id = db.execute("""INSERT INTO attempt_review(session_id,instructor_id,feedback)
-        VALUES (?,?,?)""", (sid, instructor, feedback)).lastrowid
+        VALUES (?,?,?)""", (original["session_id"], instructor, feedback)).lastrowid
     decision_id = db.execute("INSERT INTO learning_decision(review_id,outcome,rationale) VALUES (?,?,?)",
                              (review_id, outcome, rationale)).lastrowid
     next_assignment = None
